@@ -899,3 +899,81 @@ actor=Member$HibernateProxy  author=Member$HibernateProxy  same=true
 **결과 화면**: Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로(007 참고) **커밋 변경점**을 캡처했습니다.
 
 ![013 변경점](docs/images/013-diff.png)
+
+## 31강: 요청마다 새로 생기는 빈 `Rq`
+
+인증 코드가 컨트롤러 여기저기에 중복되어 있습니다(013 참고). 이런 **컨트롤러들이 공통으로 쓰는 기능**을 한곳에 모을 클래스 `Rq`(Request의 줄임)를 만듭니다. 이번 커밋은 빈 껍데기만 만들고, 이 빈이 **요청마다 새로 생기는지** 확인하는 데까지입니다.
+
+**빈 스코프**: 스프링이 빈 객체를 언제 만들고 언제 버리는지를 정하는 범위입니다.
+
+| 스코프 | 객체가 생기는 단위 | 예 |
+|---|---|---|
+| Singleton (기본값) | 앱 전체에 하나. 앱이 뜰 때 생기고 끝날 때 사라짐 | `MemberService`, `PostService`, 컨트롤러 |
+| Request | **HTTP 요청마다 하나.** 요청이 시작되면 생기고 응답하면 사라짐 | `Rq` |
+| Session | 로그인 세션마다 하나 | |
+| Prototype | 빈을 달라고 할 때마다 새로 | |
+
+"지금 요청한 사람이 누구인가"는 **요청마다 다른 값**입니다. 싱글톤 객체 필드에 담으면 동시에 들어온 다른 요청과 섞이므로, 요청마다 따로 생기는 Request 스코프가 알맞습니다.
+
+### 커밋 014: 요청마다 새로 생기는 `Rq` 빈(`@RequestScope`) 추가 (31강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/global/rq/Rq.java` | 새 파일. `@Component` + `@RequestScope` 빈. 아직 `getActor()`는 `null`을 돌려줌 |
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | `Rq`를 주입받고, 다건 조회에서 `memberService`와 `rq`를 콘솔에 출력(확인용) |
+
+#### 코드 상세 설명
+
+> 줄 번호는 014 커밋 시점의 각 파일 기준입니다.
+
+**① `Rq.java`**
+
+```java
+ 7  @Component
+ 8  @RequestScope
+ 9  public class Rq {
+10      public Member getActor() {
+11          return null;
+12      }
+13  }
+```
+
+- **[7]** `@Component`: 스프링 빈으로 등록합니다. `@Service`와 같은 기능인데, 서비스 계층이 아니라 공통 도구라서 일반 이름을 씁니다. 위치도 `domain`이 아니라 `global`입니다.
+- **[8]** `@RequestScope`: 이 빈은 **HTTP 요청마다 새로 만들어집니다.** 이게 없으면 다른 빈처럼 싱글톤입니다.
+- **[10~12]** 나중에 "현재 요청한 회원(actor)"을 돌려줄 메서드의 자리입니다. 지금은 `null`이고, 33강에서 `Authorization` 헤더를 읽어 회원을 찾는 코드로 채웁니다.
+
+**② `ApiV1PostController.java`**
+
+```java
+29      private final PostService postService;
+30      private final MemberService memberService;
+31      private final Rq rq;
+...
+39          System.out.println("memberService : " + memberService);
+40          System.out.println("rq1 : " + rq);
+```
+
+- **[31]** 다른 서비스처럼 `final` 필드로 주입받습니다.
+- **[39~40]** 객체를 문자열로 바꾸면 `클래스이름@해시코드`가 나옵니다. 해시코드가 같으면 같은 객체, 다르면 다른 객체입니다. 확인용 코드입니다.
+
+**실제 실행 결과** (앱을 띄우고 `GET /api/v1/posts`를 두 번 요청했을 때의 콘솔)
+
+```
+memberService : com.back.domain.member.member.service.MemberService@476cb6c0
+rq1 : com.back.global.rq.Rq@4ce1b9a9
+memberService : com.back.domain.member.member.service.MemberService@476cb6c0
+rq1 : com.back.global.rq.Rq@172c788e
+```
+
+- `memberService`는 두 요청 모두 `@476cb6c0`, **같은 객체**입니다(싱글톤).
+- `rq`는 `@4ce1b9a9`, `@172c788e`로 요청마다 **다른 객체**입니다(Request 스코프).
+
+**그런데 이상한 점**: 컨트롤러는 싱글톤이라 앱이 뜰 때 **한 번만** 만들어지고, `rq` 필드도 그때 한 번 채워집니다. 그런데 어떻게 요청마다 다른 `Rq`가 나올까요? 필드에 들어 있는 것은 진짜 `Rq`가 아니라, 호출될 때마다 **지금 요청의 `Rq`를 찾아 연결해 주는 대리 객체(프록시)** 이기 때문입니다. 32강에서 자세히 확인합니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과
+
+**결과 화면**: API 응답은 그대로이므로 **커밋 변경점**을 캡처했습니다.
+
+![014 변경점](docs/images/014-diff.png)
