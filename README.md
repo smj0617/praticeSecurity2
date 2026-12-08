@@ -824,3 +824,78 @@ actor=Member$HibernateProxy  author=Member$HibernateProxy  same=true
 **결과 화면**: Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로(007 참고) **커밋 변경점**을 캡처했습니다.
 
 ![012 변경점](docs/images/012-diff.png)
+
+## 30강: 댓글 수정·삭제에도 인증과 인가
+
+### 커밋 013: 댓글 수정·삭제 시 `Authorization` 헤더로 인증하고 작성자인지 권한 체크 (30강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/post/postComment/controller/ApiV1PostCommentController.java` | `delete`, `modify`가 `Authorization` 헤더로 요청자를 찾고, 댓글 작성자가 아니면 `403-1` |
+| `src/test/java/com/back/domain/post/postComment/controller/ApiV1PostCommentControllerTest.java` | 댓글 삭제(`t3`)·수정(`t4`) 테스트가 1번 댓글 작성자의 `apiKey`를 헤더로 보냄 |
+
+글 수정·삭제(27·28강)와 **같은 방식**을 댓글 수정·삭제에 적용합니다. 두 메서드에 똑같은 변경이라 새로 배울 개념이 없어서 커밋 하나로 묶었습니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 013 커밋 시점의 각 파일 기준입니다.
+
+**① `ApiV1PostCommentController.java` 삭제**
+
+```java
+60      public RsData<Void> delete(
+61              @PathVariable int postId,
+62              @PathVariable int id,
+63              @NotBlank @Size(min = 30, max = 50) @RequestHeader("Authorization") String authorization
+64      ) {
+65          String apiKey = authorization.replace("Bearer ", "");
+66          Member actor = memberService.findByApiKey(apiKey).orElseThrow(() -> new ServiceException("401-1", "존재하지 않는 apiKey 입니다."));
+67
+68          Post post = postService.findById(postId).get();
+69          PostComment postComment = post.findCommentById(id).get();
+70
+71          if (!actor.equals(postComment.getAuthor()))
+72              throw new ServiceException("403-1", "댓글 삭제 권한이 없습니다.");
+```
+
+- **[63~66]** **인증.** 지금까지와 같은 코드입니다.
+- **[71~72]** **인가.** 이번에는 글이 아니라 **댓글**의 작성자(`postComment.getAuthor()`)와 비교합니다. 글 작성자라도 남이 단 댓글은 지울 수 없습니다.
+  - `PostComment.author`도 `LAZY`라 프록시일 수 있지만, 010에서 `equals`를 고쳐 두었으므로 그대로 비교할 수 있습니다.
+
+**② `ApiV1PostCommentController.java` 수정**
+
+```java
+97              @NotBlank @Size(min = 30, max = 50) @RequestHeader("Authorization") String authorization
+...
+100         Member actor = memberService.findByApiKey(apiKey).orElseThrow(() -> new ServiceException("401-1", "존재하지 않는 apiKey 입니다."));
+...
+105         if (!actor.equals(postComment.getAuthor()))
+106             throw new ServiceException("403-1", "댓글 수정 권한이 없습니다.");
+```
+
+- **[97~106]** 삭제와 같은 구조이고 메시지만 `댓글 수정 권한이 없습니다.`입니다.
+
+**③ 테스트 `t3`(삭제), `t4`(수정)**
+
+```java
+106          Post post = postService.findById(postId).get();
+107          PostComment postComment = post.findCommentById(id).get();
+108          Member actor = postComment.getAuthor();
+109          String actorApiKey = actor.getApiKey();
+...
+114                                  .header("Authorization", "Bearer " + actorApiKey)
+```
+
+- **[106~109, 114]** 1번 글의 1번 댓글을 꺼내 **그 댓글 작성자의 `apiKey`** 로 요청합니다. `t4`도 132~135, 140줄에 같은 코드가 있습니다.
+
+**인증 코드 중복**
+
+이제 같은 인증 코드(`authorization.replace(...)`, `findByApiKey(...)`)가 **글 컨트롤러에 3번, 댓글 컨트롤러에 3번** 있습니다. 31강부터 이 중복을 `Rq` 클래스로 모읍니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과
+
+**결과 화면**: Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로(007 참고) **커밋 변경점**을 캡처했습니다.
+
+![013 변경점](docs/images/013-diff.png)
