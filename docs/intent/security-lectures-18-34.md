@@ -18,7 +18,7 @@
 - 커밋마다 하는 일:
   1. Claude가 코드를 쓴다.
   2. 기존 형식(바뀐 것 표, 줄 번호와 코드 설명, 확인 질문과 답)으로 설명한다.
-  3. 바뀐 파일을 VS Code로 연다.
+  3. 바뀐 파일 경로를 알려 준다(파일은 사용자가 IntelliJ에서 연다. VS Code는 열지 않는다).
   4. 사용자가 이해했다고 하면 다음 커밋으로 넘어간다.
 - README: 18~34강 내용만 커밋별 섹션으로 적고 스크린샷을 붙인다. API가 바뀌면 Swagger UI 응답 화면을, 동작이 그대로면 diff 이미지를 넣는다. 이미지는 `docs/images/`에 둔다. 형식은 praticeSecurity1 README를 따른다.
 - 강의 원문: https://www.slog.gg/p/14181 (JS로 렌더링되므로 raw HTML의 `self.__next_f` 데이터에서 추출한다)
