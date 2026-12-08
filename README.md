@@ -764,3 +764,63 @@ actor=Member$HibernateProxy  author=Member$HibernateProxy  same=true
 **결과 화면**: Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로(007 참고) **커밋 변경점**을 캡처했습니다.
 
 ![011 변경점](docs/images/011-diff.png)
+
+## 29강: 댓글 작성자도 인증된 회원으로
+
+### 커밋 012: 댓글 작성 시 `user1` 고정 대신 `Authorization` 헤더로 인증한 회원을 작성자로 (29강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/post/postComment/controller/ApiV1PostCommentController.java` | `write`가 `Authorization` 헤더로 요청자를 찾아 작성자로 사용. `ServiceException` import 추가 |
+| `src/test/java/com/back/domain/post/postComment/controller/ApiV1PostCommentControllerTest.java` | `MemberService` 주입, 댓글 작성 테스트(`t5`)가 `user1`의 `apiKey`를 헤더로 보냄 |
+
+5강에서 댓글 작성자를 **임시로 `user1`에 고정**해 두었습니다(`// 임시로 작성자를 user1로 지정`). 글 작성은 9강 이후 요청자를 작성자로 쓰도록 바뀌었지만 댓글은 그대로였습니다. 이제 댓글도 글 작성(007)과 같은 방식으로 **인증된 회원**을 작성자로 씁니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 012 커밋 시점의 각 파일 기준입니다.
+
+**① `ApiV1PostCommentController.java`**
+
+```java
+113      public RsData<PostCommentDto> write(
+114              @PathVariable int postId,
+115              @Valid @RequestBody PostCommentWriteReqBody reqBody,
+116              @NotBlank @Size(min = 30, max = 50) @RequestHeader("Authorization") String authorization
+117      ) {
+118          String apiKey = authorization.replace("Bearer ", "");
+119          Member actor = memberService.findByApiKey(apiKey).orElseThrow(() -> new ServiceException("401-1", "존재하지 않는 apiKey 입니다."));
+120
+121          Post post = postService.findById(postId).get();
+122
+123          PostComment postComment = postService.writeComment(actor, post, reqBody.content);
+```
+
+- **[116]** 글 작성과 같이 `Authorization` 헤더를 받습니다.
+- **[118~119]** **인증.** `findByUsername("user1")` 대신 헤더의 `apiKey`로 회원을 찾습니다. 없으면 `401-1`.
+- **[123]** 찾은 `actor`가 댓글 작성자가 됩니다. 이 줄은 그대로이고, `actor`가 누구냐만 바뀌었습니다.
+- 댓글 작성은 **아무 로그인 회원이나** 할 수 있으므로 인가(권한 체크)는 없습니다. 남의 글에도 댓글은 달 수 있어야 하니까요. 인가는 다음 강의의 댓글 수정·삭제에서 넣습니다.
+- 참고로 이 컨트롤러에는 `@Validated`가 없어서, [116]의 `@NotBlank @Size`는 실제로 검사되지 않습니다(9강에서 본 것처럼 매개변수 검사는 클래스에 `@Validated`가 있어야 동작). 헤더가 아예 없으면 008의 `MissingRequestHeaderException` 처리로 400이 나가고, 값이 틀리면 [119]에서 401이 나갑니다. 참고 코드를 그대로 따랐습니다.
+
+**② `ApiV1PostCommentControllerTest.java`**
+
+```java
+35      @Autowired
+36      private MemberService memberService;
+...
+150          Member actor = memberService.findByUsername("user1").get();
+151          String actorApiKey = actor.getApiKey();
+...
+156                                  .header("Authorization", "Bearer " + actorApiKey)
+```
+
+- **[35~36]** 테스트에서 회원을 찾기 위해 `MemberService`를 주입받습니다.
+- **[150~151, 156]** `user1`의 `apiKey`를 헤더로 보냅니다. 이전과 같은 `user1`이 작성자가 되지만, 이제는 **코드에 고정된 값이 아니라 요청이 증명한 회원**입니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과
+
+**결과 화면**: Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로(007 참고) **커밋 변경점**을 캡처했습니다.
+
+![012 변경점](docs/images/012-diff.png)
