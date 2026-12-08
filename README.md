@@ -211,3 +211,65 @@ ApiV1MemberControllerTest > 회원가입 FAILED
 이미 있는 아이디 (`user1`은 샘플 회원):
 
 ![003 아이디 중복](docs/images/003-duplicate.png)
+
+## 19강: 중복 체크는 서비스의 일
+
+### 커밋 004: `username` 중복 체크를 컨트롤러에서 `MemberService.join`으로 옮김 (19강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/member/member/controller/ApiV1MemberController.java` | `join`에서 중복 체크 코드와 쓰지 않게 된 `ServiceException` import 삭제 |
+| `src/main/java/com/back/domain/member/member/service/MemberService.java` | `join` 맨 앞에 중복 체크 추가 |
+
+동작은 그대로이고 코드 위치만 바뀌는 **리팩토링**입니다. 중복 아이디로 가입하면 여전히 409 `이미 존재하는 아이디입니다.`가 나옵니다.
+
+**왜 옮기나**
+
+"같은 아이디로 두 번 가입할 수 없다"는 **회원가입 자체의 규칙**입니다. 컨트롤러에 두면 API로 가입할 때만 지켜집니다. `MemberService.join`은 컨트롤러 말고도 `BaseInitData`(샘플 회원 생성)가 부르고, 나중에 다른 곳에서도 부를 수 있습니다. 규칙을 서비스에 두면 **누가 `join`을 부르든 항상 지켜집니다.** 컨트롤러는 요청을 받고 응답을 만드는 일만 맡게 됩니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 004 커밋 시점의 각 파일 기준입니다.
+
+**① `MemberService.java`**
+
+```java
+20      public Member join(String username, String password, String nickname) {
+21          findByUsername(username)
+22                  .ifPresent(_ -> {
+23                      throw new ServiceException("409-1", "이미 존재하는 아이디입니다.");
+24                  });
+25
+26          Member member = new Member(username, password, nickname);
+27
+28          return memberRepository.save(member);
+29      }
+```
+
+- **[21]** 같은 클래스의 `findByUsername`을 바로 부릅니다. 컨트롤러에서는 `memberService.findByUsername(reqBody.username)`이었는데, 이제 `join`이 받은 매개변수 `username`을 씁니다.
+- **[22~24]** 003의 컨트롤러 코드와 같습니다. 서비스에서 던진 `ServiceException`도 컨트롤러를 거쳐 `GlobalExceptionHandler`까지 올라가므로 응답(409)은 그대로입니다.
+- **[26~28]** 중복이 없을 때만 여기까지 와서 저장합니다.
+
+**② `ApiV1MemberController.java`**
+
+```java
+40      public RsData<MemberDto> join(
+41              @RequestBody @Valid MemberJoinReqBody reqBody
+42      ) {
+43          Member member = memberService.join(
+44                  reqBody.username(),
+45                  reqBody.password(),
+46                  reqBody.nickname()
+47          );
+```
+
+- **[43]** 중복 체크 5줄이 빠지고 바로 `memberService.join`을 부릅니다. 컨트롤러는 "본문을 받아 서비스에 넘기고, 결과를 `RsData`로 감싼다"만 남았습니다.
+- 참고 코드는 `ServiceException` import를 남겨 두었지만, 쓰지 않게 되어 지웠습니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과
+
+**결과 화면**: 동작이 그대로이므로 **커밋 변경점**을 캡처했습니다. 빨간 줄은 지운 줄, 초록 줄은 추가한 줄입니다.
+
+![004 변경점](docs/images/004-diff.png)
