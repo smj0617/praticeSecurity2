@@ -273,3 +273,70 @@ ApiV1MemberControllerTest > 회원가입 FAILED
 **결과 화면**: 동작이 그대로이므로 **커밋 변경점**을 캡처했습니다. 빨간 줄은 지운 줄, 초록 줄은 추가한 줄입니다.
 
 ![004 변경점](docs/images/004-diff.png)
+
+## 20강: 로그인
+
+`apiKey`는 UUID라서 외워서 쓸 수 없습니다(17강). 그래서 **로그인**을 만듭니다. 외울 수 있는 `username`과 `password`를 보내면 서버가 그 회원의 `apiKey`를 돌려주고, 이후 요청에서는 받은 `apiKey`를 씁니다. 4강의 비유로 말하면 로그인은 **신분증(`apiKey`)을 발급받는 행위**입니다.
+
+18강처럼 테스트를 먼저 쓰고(005), 구현합니다(006).
+
+### 커밋 005: 로그인 테스트 추가 (20강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/test/java/com/back/domain/member/member/controller/ApiV1MemberControllerTest.java` | 로그인 테스트 `t2` 추가 |
+
+이 커밋의 `t2`는 **실패합니다.** 다음 커밋에서 통과시킵니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 005 커밋 시점의 테스트 파일 기준입니다.
+
+```java
+68                          post("/api/v1/members/login")
+...
+71                                          {
+72                                              "username": "user1",
+73                                              "password": "1234"
+74                                          }
+...
+79          Member member = memberService.findByUsername("user1").get();
+80
+81          resultActions
+82                  .andExpect(handler().handlerType(ApiV1MemberController.class))
+83                  .andExpect(handler().methodName("login"))
+84                  .andExpect(status().isOk())
+85                  .andExpect(jsonPath("$.resultCode").value("200-1"))
+86                  .andExpect(jsonPath("$.msg").value("%s님 환영합니다.".formatted(member.getName())))
+87                  .andExpect(jsonPath("$.data").exists())
+88                  .andExpect(jsonPath("$.data.item").exists())
+89                  .andExpect(jsonPath("$.data.item.id").value(member.getId()))
+...
+92                  .andExpect(jsonPath("$.data.item.name").value(member.getName()))
+93                  .andExpect(jsonPath("$.data.apiKey").value(member.getApiKey()));
+```
+
+- **[68]** 주소는 `POST /api/v1/members/login`입니다. 로그인은 무언가를 조회하는 게 아니라 아이디·비밀번호를 **보내서 확인받는** 동작이고, 비밀번호가 주소창이나 로그에 남으면 안 되므로 GET이 아니라 POST 본문으로 보냅니다.
+- **[71~74]** 샘플 회원 `user1`의 아이디와 비밀번호(`BaseInitData`에서 모두 `1234`)를 보냅니다.
+- **[79]** 회원가입 테스트와 달리 회원을 새로 만들지 않으므로, 이미 있는 `user1`을 미리 꺼내 응답과 비교할 기준으로 씁니다.
+- **[84~85]** 새로 만든 자원이 없으므로 201이 아니라 **200**, `resultCode`는 `200-1`입니다.
+- **[87~92]** `data` 안이 두 칸으로 나뉩니다. `item`에는 회원가입 응답과 같은 `MemberDto`(회원 정보)가 들어갑니다.
+- **[93]** `data.apiKey`에 그 회원의 `apiKey`가 들어 있어야 합니다. 로그인의 핵심 결과물입니다.
+  - 003에서는 `apiKey`를 응답에 넣으면 안 된다고 했습니다. 그런데 로그인에서는 **본인이 아이디·비밀번호로 증명했으므로** 본인에게 신분증을 돌려주는 것입니다. 그래서 `MemberDto`에 섞지 않고 `item` 바깥에 따로 둡니다.
+
+**지금 테스트를 돌리면**
+
+```
+ApiV1MemberControllerTest > 로그인 FAILED
+    java.lang.AssertionError at ApiV1MemberControllerTest.java:82
+    Handler type expected:<class ...ApiV1MemberController> but was:<class ...ResourceHttpRequestHandler>
+```
+
+- `/api/v1/members/login`을 처리할 메서드가 없으므로 스프링은 이 요청을 **정적 파일 요청**으로 보고 `ResourceHttpRequestHandler`에 넘깁니다. 그래서 **[82]** 의 "처리한 곳이 `ApiV1MemberController`여야 한다" 검사에서 실패합니다.
+- 002의 회원가입 테스트는 [48]의 `.get()`에서 먼저 실패했지만, 이번에는 `user1`이 이미 있어서 [79]를 통과하고 [82]에서 실패합니다.
+
+**결과 화면**: 아직 API가 없어서 동작이 그대로이므로 **커밋 변경점**을 캡처했습니다. 테스트 파일이 길어서 추가한 부분 주변만 보입니다.
+
+![005 변경점](docs/images/005-diff.png)
