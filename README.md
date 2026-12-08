@@ -659,3 +659,49 @@ actor=Member$HibernateProxy  author=Member$HibernateProxy  same=true
 **결과 화면**: Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로(007 참고) **커밋 변경점**을 캡처했습니다.
 
 ![009 변경점](docs/images/009-diff.png)
+
+### 커밋 010: `BaseEntity.equals`가 Hibernate 프록시에서도 id로 비교하도록 수정 (27강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/global/jpa/entity/BaseEntity.java` | `equals`는 `getClass()` 비교 대신 `instanceof`, 필드 `id` 대신 `getId()`. `hashCode`도 `getId()` |
+
+009에서 실패하던 글 수정 테스트(`t2`)가 이 커밋으로 **통과합니다.** 작성자 본인은 수정할 수 있고, 다른 회원은 403을 받습니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 010 커밋 시점의 파일 기준입니다.
+
+```java
+31      @Override
+32      public boolean equals(Object o) {
+33          if (o == this) return true;
+34          if (!(o instanceof BaseEntity that)) return false;
+35          return getId() == that.getId();
+36      }
+37
+38      @Override
+39      public int hashCode() {
+40          return Objects.hashCode(getId());
+41      }
+```
+
+009에서 본 것처럼 `equals` 안에서 `this`는 진짜 `Member`, `o`는 프록시였습니다. 두 줄을 고쳐 이 경우에도 true가 나오게 합니다.
+
+- **[34]** `getClass() != o.getClass()` → `o instanceof BaseEntity that`
+  - 프록시 클래스 `Member$HibernateProxy`는 `Member`를 **상속**하므로 `instanceof BaseEntity`가 true입니다. 정확히 같은 클래스인지 묻던 `getClass()` 비교와 달리, 프록시도 통과합니다.
+  - `o instanceof BaseEntity that`은 검사와 형변환을 한 번에 하는 문법(패턴 매칭)입니다. 이전의 `BaseEntity that = (BaseEntity) o;` 줄이 필요 없습니다. `null`이면 `instanceof`가 false라서 `o == null` 검사도 함께 처리됩니다.
+- **[35]** `id == that.id` → `getId() == that.getId()`
+  - `that`이 프록시일 때 필드 `that.id`를 직접 읽으면 **프록시 객체 자신의 필드**를 읽게 됩니다. 프록시는 껍데기라서 그 필드가 채워져 있지 않고 기본값 `0`입니다. 그래서 진짜 id(예: 3)와 비교하면 false입니다.
+  - `getId()`는 메서드라서 프록시가 가로채 올바른 id를 돌려줍니다. 프록시를 다룰 때는 **필드 대신 getter**를 써야 합니다.
+- **[40]** `hashCode`도 `getId()`를 씁니다. `equals`가 true인 두 객체는 `hashCode`도 같아야 한다는 규칙이 있으므로(`HashSet`, `HashMap`이 이 규칙에 기대어 동작) 같은 기준으로 맞춥니다.
+
+**주의할 점**: `instanceof BaseEntity`로 비교하므로, 이론상 **id가 같은 `Member`와 `Post`도 같다고 판단**합니다. 지금 코드에서는 같은 종류끼리만 비교하므로 문제가 없습니다. 더 엄격하게 하려면 `Hibernate.getClass(o)`로 프록시를 벗긴 실제 클래스까지 비교할 수 있습니다. 여기서는 참고 코드를 그대로 따랐습니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과 (`글 수정` 포함)
+
+**결과 화면**: API 응답은 009에서 의도한 그대로이고 Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로, **커밋 변경점**을 캡처했습니다.
+
+![010 변경점](docs/images/010-diff.png)
