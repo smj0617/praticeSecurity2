@@ -340,3 +340,89 @@ ApiV1MemberControllerTest > 로그인 FAILED
 **결과 화면**: 아직 API가 없어서 동작이 그대로이므로 **커밋 변경점**을 캡처했습니다. 테스트 파일이 길어서 추가한 부분 주변만 보입니다.
 
 ![005 변경점](docs/images/005-diff.png)
+
+### 커밋 006: 로그인 API 구현, 성공하면 `apiKey` 발급 (20강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/member/member/controller/ApiV1MemberController.java` | 요청 본문 `MemberLoginReqBody`, 응답 본문 `MemberLoginResBody`, 로그인 메서드 `login` 추가. `ServiceException` import 다시 추가 |
+
+005의 로그인 테스트가 이 커밋으로 **통과합니다.**
+
+#### 코드 상세 설명
+
+> 줄 번호는 006 커밋 시점의 컨트롤러 파일 기준입니다.
+
+```java
+57      public record MemberLoginReqBody(
+58              @NotBlank
+59              @Size(min = 2, max = 30)
+60              String username,
+61              @NotBlank
+62              @Size(min = 2, max = 30)
+63              String password
+64      ) {
+65      }
+66
+67      public record MemberLoginResBody(
+68              MemberDto item,
+69              String apiKey
+70      ) {
+71      }
+72
+73      @PostMapping("/login")
+74      @Transactional(readOnly = true)
+75      public RsData<MemberLoginResBody> login(
+76              @RequestBody @Valid MemberLoginReqBody reqBody
+77      ) {
+78          Member member = memberService.findByUsername(reqBody.username())
+79                  .orElseThrow(() -> new ServiceException("401-1", "존재하지 않는 아이디입니다."));
+80
+81          if (!member.getPassword().equals(reqBody.password()))
+82              throw new ServiceException("401-2", "비밀번호가 일치하지 않습니다.");
+83
+84          return new RsData<>(
+85                  "200-1",
+86                  "%s님 환영합니다.".formatted(member.getName()),
+87                  new MemberLoginResBody(
+88                          new MemberDto(member),
+89                          member.getApiKey()
+90                  )
+91          );
+92      }
+```
+
+- **[57~65]** 로그인 요청 본문. 회원가입 본문에서 `nickname`만 빠진 모양입니다.
+- **[67~71]** 로그인 **응답** 본문. 005 테스트의 `data.item`, `data.apiKey`가 바로 이 두 필드입니다. `RsData`의 `data` 자리에 이 객체가 들어가서 `{"item": {...}, "apiKey": "..."}`가 됩니다.
+  - 지금까지 요청 본문만 `record`로 만들었는데, 응답에도 이렇게 **이 API 전용 모양**을 만들 수 있습니다. 회원 정보(`MemberDto`)와 신분증(`apiKey`)을 나란히 담기 위해서입니다.
+- **[73]** `@PostMapping("/login")`: 클래스 주소와 합쳐 `POST /api/v1/members/login`입니다.
+- **[74]** `@Transactional(readOnly = true)`: 로그인은 조회만 하고 DB를 바꾸지 않으므로 읽기 전용 트랜잭션입니다. 글 조회 API와 같습니다.
+- **[78~79]** 아이디로 회원을 찾고, 없으면 `401-1`을 던집니다.
+  - `orElseThrow`: `Optional`에 값이 있으면 꺼내고, 없으면 주어진 예외를 던집니다. 015에서 `apiKey`로 회원을 찾을 때와 같은 방식입니다.
+- **[81~82]** 비밀번호가 다르면 `401-2`를 던집니다. 10강에서 글 작성 시 비밀번호를 비교했던 것과 같은 방식이고, 비밀번호는 아직 평문으로 저장되어 있으므로 `equals`로 비교합니다.
+- **[79, 82]** **401 Unauthorized**는 "누구인지 확인(인증)하지 못했다"는 뜻입니다. 아이디가 없든 비밀번호가 틀리든 **신원 확인 실패**이므로 둘 다 401이고, `-1`, `-2`로 원인을 구분합니다.
+- **[84~91]** 확인을 통과하면 `200-1`, 환영 메시지와 함께 회원 정보와 **`apiKey`** 를 돌려줍니다. 클라이언트는 이 `apiKey`를 저장해 두었다가 글을 쓸 때 보냅니다(15강).
+
+**테스트 결과**: `./gradlew test` 전체 통과 (`로그인` 포함)
+
+**결과 화면**: Swagger UI에서 `POST /api/v1/members/login` 실행. 이전에는 없던 API라서 전 화면은 없습니다.
+
+| 경우 | 본문 | 응답 |
+|---|---|---|
+| 성공 | `{"username": "user1", "password": "1234"}` | 200, `200-1`, `data.item`에 회원 정보, `data.apiKey`에 apiKey |
+| 없는 아이디 | `{"username": "nouser", "password": "1234"}` | 401, `401-1`, `존재하지 않는 아이디입니다.` |
+| 틀린 비밀번호 | `{"username": "user1", "password": "wrong"}` | 401, `401-2`, `비밀번호가 일치하지 않습니다.` |
+
+성공:
+
+![006 로그인 성공](docs/images/006.png)
+
+없는 아이디:
+
+![006 없는 아이디](docs/images/006-no-user.png)
+
+틀린 비밀번호:
+
+![006 틀린 비밀번호](docs/images/006-wrong-password.png)
