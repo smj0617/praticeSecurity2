@@ -426,3 +426,76 @@ ApiV1MemberControllerTest > 로그인 FAILED
 틀린 비밀번호:
 
 ![006 틀린 비밀번호](docs/images/006-wrong-password.png)
+
+## 21·22강: Postman 콜렉션 변수 `apiKey` (커밋 없음)
+
+- **21강**: Postman에서 모든 요청에 `?apiKey={{apiKey}}`를 붙이고, 콜렉션 변수 `apiKey`를 만들어 함께 씁니다. 다른 회원으로 바꾸려면 로그인 응답의 `apiKey`를 변수에 직접 붙여 넣어야 합니다.
+- **22강**: `로그인` 요청의 Post Response Script에서 응답 코드가 200이면 `data.apiKey`를 꺼내 `pm.collectionVariables.set("apiKey", apiKey)`로 저장합니다. 로그인만 하면 이후 요청의 `apiKey`가 자동으로 바뀝니다.
+- 서버 코드는 바뀌지 않습니다. 006의 로그인 응답이 `data.apiKey`에 값을 담아 주기 때문에 이런 자동화가 가능합니다.
+
+## 23강: 인증 정보는 `Authorization` 헤더에
+
+HTTP 헤더는 요청에 붙는 **키-값 쌍의 모음**(일종의 해시맵)입니다. `Content-Type: application/json`처럼 본문 이외의 정보를 담고, 인증 정보는 관례상 **`Authorization`** 키에 담습니다. 값 앞에는 보통 `Bearer `를 붙입니다.
+
+- **Bearer**는 "소지자"라는 뜻입니다. 현금처럼, 이 값을 **가지고 있는 사람이면 누구든** 그 권한을 쓸 수 있다는 의미입니다. 그래서 `apiKey`가 새어 나가면 안 됩니다.
+- 지금까지는 `apiKey`를 `?apiKey=...` 쿼리 파라미터로 보냈습니다. 주소에 들어간 값은 브라우저 기록, 서버 접속 로그 등 여러 곳에 남습니다. 헤더로 옮기면 그런 노출이 줄고, 인증 정보와 일반 파라미터가 구분됩니다.
+
+### 커밋 007: 글 작성 시 `apiKey`를 `Authorization` 헤더(`Bearer`)로 받음 (23강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | `write`가 쿼리 파라미터 `apiKey` 대신 `Authorization` 헤더를 받고, `Bearer `를 떼어 `apiKey`를 얻음 |
+| `src/test/java/com/back/domain/post/post/controller/ApiV1PostControllerTest.java` | 글 작성 테스트(`t1`, `t7`, `t8`, `t9`)가 `Authorization: Bearer {apiKey}` 헤더를 보내도록 변경 |
+
+#### 코드 상세 설명
+
+> 줄 번호는 007 커밋 시점의 각 파일 기준입니다.
+
+**① `ApiV1PostController.java`**
+
+```java
+82      public RsData<PostDto> write(
+83              @RequestBody @Valid PostWriteReqBody reqBody,
+84              @NotBlank @Size(min = 30, max = 50) @RequestHeader("Authorization") String authorization
+85      ) {
+86          String apiKey = authorization.replace("Bearer ", "");
+87          Member actor = memberService.findByApiKey(apiKey).orElseThrow(() -> new ServiceException("401-1", "존재하지 않는 apiKey 입니다."));
+```
+
+- **[84]** `@RequestHeader("Authorization")`: 요청 **헤더**에서 `Authorization` 값을 꺼내 매개변수에 넣습니다. 이전에는 어노테이션이 없어서 쿼리 파라미터 `apiKey`에서 값을 찾았습니다.
+  - 기본값이 `required = true`라서 헤더가 없으면 메서드가 실행되기 전에 `MissingRequestHeaderException`이 납니다(25강에서 처리).
+  - `@Size(min = 30, max = 50)`은 그대로입니다. `"Bearer "`(7글자) + UUID(36글자) = 43글자라서 범위 안에 들어갑니다.
+- **[86]** 헤더 값 `Bearer 8edc5064-...`에서 앞의 `Bearer `를 지워 순수한 `apiKey`만 남깁니다.
+- **[87]** 이후는 15강과 같습니다. `apiKey`로 회원을 찾고, 없으면 `401-1`입니다.
+
+**② `ApiV1PostControllerTest.java`**
+
+```java
+46                          post("/api/v1/posts")
+47                                  .header("Authorization", "Bearer " + actorApiKey)
+...
+77      void t7() throws Exception {
+78          Member actor = memberService.findByUsername("user1").get();
+79          String actorApiKey = actor.getApiKey();
+...
+84                                  .header("Authorization", "Bearer " + actorApiKey)
+```
+
+- **[46~47]** `t1`: 주소의 `?apiKey=`를 지우고 `.header(...)`로 같은 값을 헤더에 담습니다.
+- **[78~79, 84]** `t7`(제목 없음), `t8`(내용 없음), `t9`(잘못된 JSON)도 `user1`의 `apiKey`를 헤더로 보내게 했습니다.
+  - 이 세 테스트는 헤더 없이도 통과하긴 합니다. 스프링은 매개변수를 **앞에서부터** 처리하는데, 첫 번째인 `reqBody`의 검사(또는 JSON 읽기)에서 먼저 실패해 400이 나기 때문입니다.
+  - 그래도 헤더를 넣는 이유는 테스트가 **"로그인한 사람이 제목 없이 글을 쓰면"** 이라는 실제 상황을 그대로 표현하게 하려는 것입니다. 매개변수 순서가 바뀌어도 테스트가 흔들리지 않습니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과
+
+**결과 화면**: 성공 응답은 Swagger UI로 찍을 수 없어서 **커밋 변경점**을 캡처했습니다.
+
+![007 변경점](docs/images/007-diff.png)
+
+**Swagger UI로는 `Authorization` 헤더를 보낼 수 없습니다**
+
+Swagger UI에 `Authorization` 입력 칸은 생기지만, 값을 넣고 실행해도 그 헤더는 전송되지 않습니다. OpenAPI 명세상 이름이 `Authorization`인 헤더 파라미터는 무시하기로 되어 있기 때문입니다. 화면의 Curl에 `-H 'Authorization: ...'`이 없고, 서버는 `MissingRequestHeaderException`으로 400을 돌려줍니다. Postman에서는 24강처럼 `Authorization` 탭으로 보냅니다.
+
+![007 Swagger에서 헤더 미전송](docs/images/007-swagger-no-header.png)
