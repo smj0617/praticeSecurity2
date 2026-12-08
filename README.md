@@ -705,3 +705,62 @@ actor=Member$HibernateProxy  author=Member$HibernateProxy  same=true
 **결과 화면**: API 응답은 009에서 의도한 그대로이고 Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로, **커밋 변경점**을 캡처했습니다.
 
 ![010 변경점](docs/images/010-diff.png)
+
+## 28강: 글 삭제에도 인증과 인가
+
+### 커밋 011: 글 삭제 시 `Authorization` 헤더로 인증하고 작성자인지 권한 체크 (28강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | `delete`가 `Authorization` 헤더로 요청자를 찾고, 글 작성자가 아니면 `403-1` |
+| `src/test/java/com/back/domain/post/post/controller/ApiV1PostControllerTest.java` | 글 삭제 테스트(`t3`)가 1번 글 작성자의 `apiKey`를 헤더로 보냄 |
+
+27강의 글 수정과 **같은 방식**을 글 삭제에 적용합니다. 010에서 `equals`를 고쳐 두었으므로 이번에는 처음부터 테스트가 통과합니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 011 커밋 시점의 각 파일 기준입니다.
+
+**① `ApiV1PostController.java`**
+
+```java
+57      public RsData<Void> delete(
+58              @PathVariable int id,
+59              @NotBlank @Size(min = 30, max = 50) @RequestHeader("Authorization") String authorization
+60      ) {
+61          String apiKey = authorization.replace("Bearer ", "");
+62          Member actor = memberService.findByApiKey(apiKey).orElseThrow(() -> new ServiceException("401-1", "존재하지 않는 apiKey 입니다."));
+63
+64          Post post = postService.findById(id).get();
+65
+66          if (!actor.equals(post.getAuthor()))
+67              throw new ServiceException("403-1", "글 삭제 권한이 없습니다.");
+68
+69          postService.delete(post);
+```
+
+- **[57~60]** 매개변수가 하나뿐이라 한 줄이던 선언을 여러 줄로 펼치고 `Authorization` 헤더를 추가했습니다.
+- **[61~62]** **인증.** 글 작성·수정과 같은 코드입니다.
+- **[66~67]** **인가.** 작성자가 아니면 `403-1`. 삭제 전에 확인하므로 남의 글은 지워지지 않습니다.
+  - 참고 코드는 이 메시지를 `"글 수정 권한이 없습니다."`로 적었는데, 수정 메서드에서 복사하다 남은 것으로 보여 **`"글 삭제 권한이 없습니다."`** 로 고쳤습니다.
+- 인증 코드([61~62])가 이제 **작성·수정·삭제 세 곳에 똑같이** 들어 있습니다. 이 중복은 31강부터 `Rq` 클래스로 모읍니다.
+
+**② 테스트 `t3`**
+
+```java
+201          Post post = postService.findById(id).get();
+202          Member actor = post.getAuthor();
+203          String actorApiKey = actor.getApiKey();
+...
+208                                  .header("Authorization", "Bearer " + actorApiKey)
+```
+
+- **[201~203, 208]** 글 수정 테스트(`t2`)와 같습니다. 1번 글 작성자 본인이 삭제를 요청합니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과
+
+**결과 화면**: Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로(007 참고) **커밋 변경점**을 캡처했습니다.
+
+![011 변경점](docs/images/011-diff.png)
