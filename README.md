@@ -566,3 +566,96 @@ Swagger UI에 `Authorization` 입력 칸은 생기지만, 값을 넣고 실행�
 
 - 요청의 `Authorization` 탭을 `Inherit auth from parent`로 두면 폴더의 설정을, 폴더는 콜렉션의 설정을 물려받습니다.
 - 콜렉션에 `Bearer Token` `{{apiKey}}`를 한 번만 설정하면 모든 요청에 적용됩니다. 우선순위는 요청 > 폴더 > 콜렉션입니다.
+
+## 27강: 글 수정에 인증과 인가(권한 체크)
+
+| 용어 | 질문 | 실패하면 |
+|---|---|---|
+| 인증 (Authentication) | 요청한 사람이 **누구인가?** (`apiKey`로 회원 찾기) | 401 Unauthorized |
+| 인가 (Authorization) | 그 사람이 이 일을 **해도 되는가?** (본인 글인가) | 403 Forbidden |
+
+지금까지 글 수정은 누구나, 인증 없이도 할 수 있었습니다. 27강에서는 글 수정에도 `Authorization` 헤더를 받아 **인증**하고, 요청자가 글 작성자일 때만 수정하게 하는 **인가**를 처음 넣습니다.
+
+참고 코드는 이 작업과 `BaseEntity.equals` 수정을 한 커밋에 담았습니다. 여기서는 둘로 나눴습니다. 먼저 권한 체크를 넣으면 **작성자 본인도 403을 받는** 문제가 생기는 것을 확인하고(009), `equals`를 고쳐 해결합니다(010).
+
+### 커밋 009: 글 수정 시 `Authorization` 헤더로 인증하고 작성자인지 권한 체크 (27강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | `modify`가 `Authorization` 헤더를 받아 요청자(`actor`)를 찾고, 글 작성자가 아니면 `403-1` |
+| `src/test/java/com/back/domain/post/post/controller/ApiV1PostControllerTest.java` | 글 수정 테스트(`t2`)가 1번 글 작성자의 `apiKey`를 헤더로 보냄 |
+
+이 커밋의 `t2`는 **실패합니다.** 원인은 아래에서 설명하고, 다음 커밋에서 고칩니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 009 커밋 시점의 각 파일 기준입니다.
+
+**① `ApiV1PostController.java`**
+
+```java
+112      public RsData<Void> modify(
+113              @PathVariable int id,
+114              @RequestBody @Valid PostModifyReqBody reqBody,
+115              @NotBlank @Size(min = 30, max = 50) @RequestHeader("Authorization") String authorization
+116      ) {
+117          String apiKey = authorization.replace("Bearer ", "");
+118          Member actor = memberService.findByApiKey(apiKey).orElseThrow(() -> new ServiceException("401-1", "존재하지 않는 apiKey 입니다."));
+119
+120          Post post = postService.findById(id).get();
+121
+122          if (!actor.equals(post.getAuthor()))
+123              throw new ServiceException("403-1", "글 수정 권한이 없습니다.");
+124
+125          postService.modify(post, reqBody.title, reqBody.content);
+```
+
+- **[115~118]** **인증.** 글 작성(007)과 똑같이 `Authorization` 헤더에서 `apiKey`를 꺼내 요청자 `actor`를 찾습니다. 없는 `apiKey`면 `401-1`.
+- **[122~123]** **인가.** 요청자와 글 작성자가 같은 회원이 아니면 `403-1`을 던집니다.
+  - **403 Forbidden**은 "누구인지는 알지만, 이 일을 할 권한이 없다"는 뜻입니다. 누구인지조차 모를 때 쓰는 401과 구분합니다.
+  - 회원이 같은지는 `equals`로 비교합니다. `BaseEntity.equals`가 **id**를 비교하도록 되어 있어서, 같은 id면 같은 회원으로 봅니다.
+
+**② 테스트 `t2`**
+
+```java
+171          Post post = postService.findById(id).get();
+172          Member actor = post.getAuthor();
+173          String actorApiKey = actor.getApiKey();
+...
+178                                  .header("Authorization", "Bearer " + actorApiKey)
+```
+
+- **[171~173]** 1번 글을 꺼내 그 **작성자의 `apiKey`** 를 얻습니다. 작성자 본인이 수정하는 상황입니다.
+- **[178]** 그 `apiKey`를 헤더로 보냅니다. 기대 결과는 200입니다.
+
+**지금 테스트를 돌리면**
+
+```
+ApiV1PostControllerTest > 글 수정 FAILED
+    java.lang.AssertionError: Status expected:<200> but was:<403>
+```
+
+작성자 본인인데 **403**이 나옵니다. [122]의 `equals`가 false를 돌려주기 때문입니다.
+
+**왜 `equals`가 false일까: Hibernate 프록시**
+
+`Post.author`는 `@ManyToOne(fetch = LAZY)`입니다. 지연 로딩이라서 글을 꺼낼 때 작성자를 바로 조회하지 않고, `Member`를 상속한 **대리 객체(프록시)** 를 대신 넣어 둡니다. 프록시는 메서드가 처음 호출될 때 DB에서 진짜 `Member`를 읽어 오고, 이후 모든 메서드 호출을 그 진짜 객체에게 **넘깁니다.**
+
+`actor`와 `post.getAuthor()`의 클래스를 출력해 보면 이렇습니다(확인용으로 잠깐 넣었다가 뺀 코드).
+
+```
+actor=Member$HibernateProxy  author=Member$HibernateProxy  same=true
+```
+
+- 테스트가 [172]에서 먼저 작성자 프록시를 만들었고, 같은 트랜잭션 안의 컨트롤러에서도 같은 회원은 **그 프록시 하나**를 같이 씁니다. 그래서 둘은 같은 객체입니다(`same=true`).
+- 그런데 `actor.equals(...)`를 부르면, 프록시는 그 호출을 **진짜 `Member`에게 넘깁니다.** 그래서 `BaseEntity.equals` 안에서는:
+  - `this` = 진짜 `Member`, `o` = 프록시 → `o == this`가 **false**
+  - `getClass()` = `Member`, `o.getClass()` = `Member$HibernateProxy` → **다른 클래스**라서 false
+
+즉 지금의 `equals`는 **프록시를 상대로는 항상 false**입니다. 다음 커밋에서 고칩니다.
+
+**결과 화면**: Swagger UI로는 `Authorization` 헤더를 보낼 수 없으므로(007 참고) **커밋 변경점**을 캡처했습니다.
+
+![009 변경점](docs/images/009-diff.png)
