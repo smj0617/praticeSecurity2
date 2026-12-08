@@ -499,3 +499,70 @@ HTTP 헤더는 요청에 붙는 **키-값 쌍의 모음**(일종의 해시맵)�
 Swagger UI에 `Authorization` 입력 칸은 생기지만, 값을 넣고 실행해도 그 헤더는 전송되지 않습니다. OpenAPI 명세상 이름이 `Authorization`인 헤더 파라미터는 무시하기로 되어 있기 때문입니다. 화면의 Curl에 `-H 'Authorization: ...'`이 없고, 서버는 `MissingRequestHeaderException`으로 400을 돌려줍니다. Postman에서는 24강처럼 `Authorization` 탭으로 보냅니다.
 
 ![007 Swagger에서 헤더 미전송](docs/images/007-swagger-no-header.png)
+
+## 24강: Postman은 `Authorization` 탭에서 설정 (커밋 없음)
+
+- `Headers` 탭에 직접 적었던 `Authorization` 값을 지우고, `Authorization` 탭에서 `Bearer Token`을 고른 뒤 `Token` 칸에 `{{apiKey}}`를 넣습니다.
+- Postman이 `Authorization: Bearer {apiKey}` 헤더를 알아서 만들어 줍니다. `Bearer `를 직접 붙이지 않아도 됩니다.
+
+## 25강: `Authorization` 헤더가 없을 때의 응답 정리
+
+### 커밋 008: `MissingRequestHeaderException`을 400 응답으로 처리 (25강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/global/globalExceptionHandler/GlobalExceptionHandler.java` | `MissingRequestHeaderException` 처리 메서드 추가 |
+
+007부터 글 작성은 `Authorization` 헤더가 **필수**입니다. 헤더 없이 요청하면 스프링이 컨트롤러 메서드를 부르기도 전에 `MissingRequestHeaderException`을 던지는데, 처리기가 없어서 스프링 기본 오류 응답(`timestamp`, `status`, `error`, 긴 `trace`)이 그대로 나갔습니다. 다른 오류처럼 `RsData` 모양(`resultCode`, `msg`)으로 맞춥니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 008 커밋 시점의 파일 기준입니다.
+
+```java
+93      @ExceptionHandler(MissingRequestHeaderException.class)
+94      public ResponseEntity<RsData<Void>> handle(MissingRequestHeaderException ex) {
+95          return new ResponseEntity<>(
+96                  new RsData<>(
+97                          "400-1",
+98                          "%s-%s-%s".formatted(
+99                                  ex.getHeaderName(),
+100                                 "NotBlank",
+101                                 ex.getLocalizedMessage()
+102                         )
+103                 ),
+104                 BAD_REQUEST
+105         );
+106     }
+```
+
+- **[93]** `@ExceptionHandler(MissingRequestHeaderException.class)`: 필수 헤더(`@RequestHeader`)가 없을 때 나는 예외를 여기서 받습니다. 9강의 `ConstraintViolationException` 처리처럼 `GlobalExceptionHandler`에 메서드를 하나 더 두는 방식입니다.
+- **[97]** 요청이 잘못된 것이므로 다른 입력 오류와 같은 `400-1`입니다.
+- **[98~102]** 메시지를 `필드-검사이름-설명` 모양으로 만듭니다. 제목이 비었을 때의 `title-NotBlank-must not be blank`와 같은 형식입니다.
+  - **[99]** `getHeaderName()`: 빠진 헤더 이름, 여기서는 `Authorization`.
+  - **[100]** `"NotBlank"`: 헤더가 아예 없는 것은 "비어 있으면 안 된다" 검사에 걸린 것과 같다고 보고 이름을 직접 적었습니다. 실제 `@NotBlank` 검사는 헤더가 있어야 실행되므로, 여기서는 그 형식만 빌립니다.
+  - **[101]** `getLocalizedMessage()`: 스프링이 만든 설명 `Required request header 'Authorization' for method parameter type String is not present`.
+- **[104]** HTTP 상태도 400입니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과
+
+**결과 화면**: Swagger UI에서 `POST /api/v1/posts` 실행. 007에서 본 것처럼 Swagger UI는 `Authorization` 헤더를 보내지 않으므로, 이 화면이 그대로 **헤더가 없는 요청**의 결과입니다.
+
+| 전 (007) | 후 (008) |
+|---|---|
+| 스프링 기본 오류. `status: 400`, `error: Bad Request`, 긴 `trace` | `resultCode: 400-1`, `msg: Authorization-NotBlank-Required request header 'Authorization' ... is not present` |
+
+전:
+
+![008 전](docs/images/007-swagger-no-header.png)
+
+후:
+
+![008 후](docs/images/008.png)
+
+## 26강: Postman 인증 정보 상속 (커밋 없음)
+
+- 요청의 `Authorization` 탭을 `Inherit auth from parent`로 두면 폴더의 설정을, 폴더는 콜렉션의 설정을 물려받습니다.
+- 콜렉션에 `Bearer Token` `{{apiKey}}`를 한 번만 설정하면 모든 요청에 적용됩니다. 우선순위는 요청 > 폴더 > 콜렉션입니다.
