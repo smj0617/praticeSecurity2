@@ -977,3 +977,59 @@ rq1 : com.back.global.rq.Rq@172c788e
 **결과 화면**: API 응답은 그대로이므로 **커밋 변경점**을 캡처했습니다.
 
 ![014 변경점](docs/images/014-diff.png)
+
+## 32강: `rq` 필드는 프록시, 한 요청 안에서는 같은 객체
+
+014에서 남은 질문은 "앱이 뜰 때 한 번 채워진 `rq` 필드가 어떻게 요청마다 다른 `Rq`를 가리키는가"였습니다. 이번 커밋을 하기 전에 확인용 출력을 잠깐 더 넣어 직접 확인했습니다.
+
+```java
+System.out.println("rq1 : " + rq);
+System.out.println("rq2 : " + rq);
+System.out.println("rq 필드의 진짜 클래스 : " + rq.getClass().getName());
+```
+
+**실제 실행 결과** (`GET /api/v1/posts`를 두 번 요청)
+
+```
+memberService : com.back.domain.member.member.service.MemberService@50e86685
+rq1 : com.back.global.rq.Rq@4ce1b9a9
+rq2 : com.back.global.rq.Rq@4ce1b9a9
+rq 필드의 진짜 클래스 : com.back.global.rq.Rq$$SpringCGLIB$$0
+memberService : com.back.domain.member.member.service.MemberService@50e86685
+rq1 : com.back.global.rq.Rq@3fb5d0cc
+rq2 : com.back.global.rq.Rq@3fb5d0cc
+rq 필드의 진짜 클래스 : com.back.global.rq.Rq$$SpringCGLIB$$0
+```
+
+- **한 요청 안에서는 같은 객체**: 첫 요청의 `rq1`, `rq2`는 둘 다 `@4ce1b9a9`입니다. `rq`를 몇 번 쓰든 그 요청에서는 `Rq`가 **한 번만** 만들어집니다.
+- **요청이 바뀌면 다른 객체**: 두 번째 요청은 `@3fb5d0cc`입니다. (브라우저에서 새로고침을 두 번 하면 요청도 두 개입니다.)
+- **필드에 든 것은 프록시**: `rq.getClass()`는 `Rq$$SpringCGLIB$$0`입니다. 스프링이 `Rq`를 상속해 만든 **대리 클래스**입니다.
+
+**프록시가 하는 일**
+
+```
+요청 1 → 컨트롤러 → rq(프록시) ─┬→ 요청 1의 Rq (처음 쓸 때 생성, 이후 재사용)
+                               │   응답하면 소멸
+요청 2 → 컨트롤러 → rq(프록시) ─┴→ 요청 2의 Rq (새로 생성)
+```
+
+- `@RequestScope`를 붙이면 스프링은 컨트롤러에 진짜 `Rq` 대신 **프록시 하나**를 넣습니다. 컨트롤러가 싱글톤이어도 문제없는 이유입니다.
+- 프록시에 메서드를 호출하면, 프록시는 **지금 처리 중인 요청**에 묶인 `Rq`를 찾아 그쪽으로 호출을 넘깁니다. 그 요청에 아직 `Rq`가 없으면 그때 만듭니다.
+- `toString()`도 넘겨지므로 `rq1`, `rq2` 출력에는 진짜 객체의 이름(`Rq@...`)이 찍힙니다. 반면 `getClass()`는 자바에서 `final` 메서드라 프록시가 가로챌 수 없어서, 프록시 자신의 클래스가 드러납니다.
+- 010의 Hibernate 프록시와 **같은 원리**(상속한 대리 객체가 진짜 객체에게 호출을 넘김)입니다.
+
+### 커밋 015: `Rq` 확인용 출력과 주입 정리 (32강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | 014에서 넣은 확인용 `System.out.println` 두 줄, `rq` 필드, `Rq` import 삭제 |
+
+확인이 끝났으므로 014의 확인용 코드를 걷어 냅니다. `Rq` 클래스는 남겨 두고, 다음 커밋에서 실제 기능을 채운 뒤 다시 주입받습니다. 위의 `rq2`, `getClass()` 출력은 확인용으로만 넣었다가 이 커밋 전에 뺐습니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과
+
+**결과 화면**: API 응답은 그대로이므로 **커밋 변경점**을 캡처했습니다.
+
+![015 변경점](docs/images/015-diff.png)
