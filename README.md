@@ -1033,3 +1033,109 @@ rq 필드의 진짜 클래스 : com.back.global.rq.Rq$$SpringCGLIB$$0
 **결과 화면**: API 응답은 그대로이므로 **커밋 변경점**을 캡처했습니다.
 
 ![015 변경점](docs/images/015-diff.png)
+
+## 33강: 중복된 인증 코드를 `Rq`로
+
+### 커밋 016: 인증 코드를 `Rq.getActor()`로 모으고 컨트롤러에서 사용 (33강)
+
+**변경 파일**
+
+| 파일 | 무엇이 바뀌었나 |
+|---|---|
+| `src/main/java/com/back/global/rq/Rq.java` | `getActor()`가 요청의 `Authorization` 헤더를 직접 읽어 회원을 찾음. 헤더 없음·형식 오류·없는 키를 각각 `401-1`, `401-2`, `401-3`으로 구분 |
+| `src/main/java/com/back/domain/post/post/controller/ApiV1PostController.java` | 작성·수정·삭제에서 `Authorization` 매개변수와 인증 2줄을 지우고 `rq.getActor()` 한 줄로. `MemberService` 대신 `Rq` 주입 |
+| `src/main/java/com/back/domain/post/postComment/controller/ApiV1PostCommentController.java` | 위와 같음 (댓글 작성·수정·삭제) |
+
+013까지 같은 인증 코드가 6군데에 있었습니다. 이제 인증은 `Rq` **한 곳**에만 있고, 컨트롤러는 `rq.getActor()`로 "지금 요청한 회원"을 받아 씁니다. 6곳에 같은 변경을 하는 것이라 커밋 하나로 묶었습니다.
+
+#### 코드 상세 설명
+
+> 줄 번호는 016 커밋 시점의 각 파일 기준입니다.
+
+**① `Rq.java`**
+
+```java
+11  @Component
+12  @RequestScope
+13  @RequiredArgsConstructor
+14  public class Rq {
+15      private final MemberService memberService;
+16      private final HttpServletRequest req;
+17
+18      public Member getActor() {
+19          String headerAuthorization = req.getHeader("Authorization");
+20
+21          if (headerAuthorization == null || headerAuthorization.isBlank())
+22              throw new ServiceException("401-1", "Authorization 헤더가 존재하지 않습니다.");
+23
+24          if (!headerAuthorization.startsWith("Bearer "))
+25              throw new ServiceException("401-2", "Authorization 헤더가 Bearer 형식이 아닙니다.");
+26
+27          String apiKey = headerAuthorization.substring("Bearer ".length()).trim();
+28
+29          Member member = memberService
+30                  .findByApiKey(apiKey)
+31                  .orElseThrow(() -> new ServiceException("401-3", "API 키가 유효하지 않습니다."));
+32
+33          return member;
+34      }
+35  }
+```
+
+- **[15]** 회원을 찾으려고 `MemberService`를 주입받습니다. 이제 컨트롤러 대신 `Rq`가 `MemberService`를 씁니다.
+- **[16]** `HttpServletRequest`: **지금 들어온 HTTP 요청** 자체를 나타내는 객체입니다. 헤더, 주소, 파라미터 등을 모두 꺼낼 수 있습니다. 컨트롤러에서는 `@RequestHeader`로 스프링이 헤더를 꺼내 줬지만, `Rq`는 컨트롤러가 아니라서 요청 객체에서 **직접** 꺼냅니다.
+- **[19]** `req.getHeader("Authorization")`: 헤더 값을 꺼냅니다. 헤더가 없으면 `null`입니다.
+- **[21~22]** 헤더가 없거나 비었으면 `401-1`. 누구인지 알 수 없으므로 401입니다.
+  - 이전에는 `@RequestHeader`가 필수라서 헤더가 없으면 008의 `MissingRequestHeaderException` 처리로 **400**이 나갔습니다. 이제는 `Rq`가 직접 확인하므로 **401**입니다. "인증 정보가 없다"는 뜻에는 401이 더 맞습니다.
+- **[24~25]** `Bearer `로 시작하지 않으면 `401-2`. 이전 코드는 `replace("Bearer ", "")`라서 `Bearer`가 없어도 그대로 통과시켰습니다.
+- **[27]** `substring("Bearer ".length())`: 앞의 7글자(`Bearer `)를 잘라냅니다. `replace`는 문자열 중간의 `Bearer `까지 지울 수 있지만 `substring`은 **맨 앞만** 자릅니다. `trim()`으로 앞뒤 공백도 정리합니다.
+- **[29~31]** `apiKey`로 회원을 찾고, 없으면 `401-3`.
+- `Rq`는 요청마다 새로 생기므로(31·32강) 그 안의 `req`도 **그 요청의 것**입니다.
+
+**② `ApiV1PostController.java`** (댓글 컨트롤러도 같은 방식)
+
+```java
+29      private final Rq rq;
+...
+57      public RsData<Void> delete(@PathVariable int id) {
+58          Member actor = rq.getActor();
+...
+87      public RsData<PostDto> write(
+88              @RequestBody @Valid PostWriteReqBody reqBody
+89      ) {
+90          Member actor = rq.getActor();
+```
+
+- **[29]** 컨트롤러는 더 이상 `MemberService`를 직접 쓰지 않으므로 `Rq`로 바꿨습니다.
+- **[57~58]** `Authorization` 매개변수와 인증 2줄이 `rq.getActor()` 한 줄이 됐습니다. 매개변수가 `id` 하나만 남아 선언도 한 줄로 줄였습니다.
+- **[87~90]** 작성·수정도 같습니다. 인가(403 체크)는 기능마다 다르므로 각 메서드에 그대로 남아 있습니다.
+- 댓글 컨트롤러는 `delete`(64줄), `modify`(96줄), `write`(127줄)에서 같은 변경을 했습니다.
+
+**인증 방식을 바꾸고 싶을 때**: 예를 들어 나중에 `apiKey` 대신 다른 방식으로 회원을 확인하게 되더라도, 이제는 `Rq.getActor()` **한 곳만** 고치면 됩니다.
+
+**테스트 결과**: `./gradlew test` 전체 통과. 테스트는 이미 `Authorization: Bearer {apiKey}`를 보내고 있어서 고칠 것이 없습니다.
+
+**결과 화면**: Swagger UI에서 `POST /api/v1/posts` 실행. `Authorization` 매개변수가 메서드에서 사라졌으므로 Swagger의 입력 칸도 사라졌고(`No parameters`), 헤더 없는 요청의 응답이 바뀌었습니다.
+
+| 전 (008) | 후 (016) |
+|---|---|
+| 400, `400-1`, `Authorization-NotBlank-Required request header ...` | 401, `401-1`, `Authorization 헤더가 존재하지 않습니다.` |
+
+다른 두 경우도 직접 요청해 확인했습니다.
+
+| 보낸 헤더 | 응답 |
+|---|---|
+| `Authorization: abc` | `401-2`, `Authorization 헤더가 Bearer 형식이 아닙니다.` |
+| `Authorization: Bearer wrong` | `401-3`, `API 키가 유효하지 않습니다.` |
+
+전:
+
+![016 전](docs/images/008.png)
+
+후:
+
+![016 후](docs/images/016.png)
+
+변경점:
+
+![016 변경점](docs/images/016-diff.png)
